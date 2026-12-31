@@ -300,7 +300,9 @@ fails authentication.
   builder, and consumer have no side effects, and the consumer injects its
   fetch function, so it runs against a store, a face, or a mock at the REPL.
   It uses only `icn-clj.tlv` from icn-clj; FLIC's typed name components
-  (segment `0x32`, implicit digest `0x01`) live in `flic.name`.
+  (segment `0x32`, implicit digest `0x01`) live in `flic.name`.  Network
+  serving/fetch over icn-clj faces is not wired up yet; the interop suite
+  exercises the Clojure side against stores.
 
 ## License
 
