@@ -21,6 +21,11 @@ the "ndn-go" implementation used here.  The Clojure implementation depends on
 namespace only; FLIC keeps its own typed name components, so no changes to
 icn-clj are required.
 
+## Documentation
+
+* [Implementation report](docs/implementation-report.md)
+* [NDN-FLIC/1 wire profile](PROFILE.md)
+
 ## Status
 
 Implemented and tested:
@@ -65,6 +70,9 @@ Not implemented (see `PROFILE.md` for details):
 ```
 icn-flic/
   PROFILE.md              NDN-FLIC/1 TLV and adaptation notes
+  docs/
+    index.md              documentation landing page
+    implementation-report.md
   ndn-cxx/                C++ library and tools
     include/ndn-flic/     public headers
     src/                  codec, builder, consumer, face fetcher
