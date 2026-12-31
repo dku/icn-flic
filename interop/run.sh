@@ -6,7 +6,15 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 WORK="$ROOT/interop/work"
 BIN="$ROOT/build/bin"
 CPP="$ROOT/build/cpp/bin"
-NDND_BIN="${NDND_BIN:-$(command -v ndnd || true)}"
+if [[ -z "${NDND_BIN:-}" ]]; then
+  if command -v ndnd >/dev/null 2>&1; then
+    NDND_BIN="$(command -v ndnd)"
+  elif [[ -x "$HOME/Documents/ndn-ice/bin/ndnd" ]]; then
+    NDND_BIN="$HOME/Documents/ndn-ice/bin/ndnd"
+  else
+    NDND_BIN="ndnd"
+  fi
+fi
 NDND_CONFIG="$ROOT/interop/ndnd-flic.yml"
 SOCKET="/tmp/flic-ndnd.sock"
 PORT=7373
