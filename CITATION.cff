@@ -6,8 +6,6 @@ authors:
     given-names: Dirk
 repository-code: "https://github.com/dku/icn-flic"
 license: MIT
-version: 0.1.0
-date-released: 2026-12-31
 keywords:
   - FLIC
   - NDN
