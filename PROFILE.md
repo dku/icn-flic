@@ -4,7 +4,7 @@ This implementation follows **draft-irtf-icnrg-flic-07** (Tschudin, Wood,
 Mosko, Oran, March 2025) for NDN.  The draft registers CCNx TLV values
 (context-relative, starting at 0x0000) but leaves the NDN TLV assignment
 implicit: NDN TLV type 0 cannot be encoded, so an NDN profile needs its own
-numbers.  `NDN-FLIC/1` is the stable profile used by both implementations in
+numbers.  `NDN-FLIC/1` is the stable profile used by all three implementations in
 this repository.
 
 ## NDN packet shape
@@ -68,7 +68,7 @@ this repository.
 
 ## Name constructors
 
-The C++ and Go consumers resolve an `NcId` against the definitions inherited
+The C++, Go, and Clojure consumers resolve an `NcId` against the definitions inherited
 down the current branch.  `NcId 0` without a definition is the implicit
 `HashSchema`.  The three schemas map to NDN as follows:
 

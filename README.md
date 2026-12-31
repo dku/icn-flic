@@ -1,19 +1,25 @@
 # ICN-FLIC
 
 A working implementation of **File-Like ICN Collections (FLIC)**,
-following **draft-irtf-icnrg-flic-07** (March 2025), for two NDN stacks:
+following **draft-irtf-icnrg-flic-07** (March 2025), for three NDN stacks:
 
 * **ndn-cxx** (C++17): `libndn-flic` plus `flic-put`, `flic-get`, `flic-dump`.
 * **ndn-go / NDNd** (Go): package `github.com/dku/icn-flic/ndn-go` plus the same
   command-line tools and a `flic-serve` producer.
+* **icn-clj** (Clojure): `clj/` module with `flic.codec`, `flic.builder`,
+  `flic.consumer`, `flic.crypto` namespaces plus the same command-line tools.
+  Pure functions over plain data, in the style of the icn-clj platform.
 
-The two implementations are wire-compatible.  With identical build options
+The three implementations are wire-compatible.  With identical build options
 they produce **byte-identical object stores**, and each can fetch, decrypt,
-and reconstruct collections produced by the other.
+and reconstruct collections produced by the others.
 
 The Go implementation targets `github.com/named-data/ndnd` v1.5.3.  The old
 `github.com/named-data/ndn-go` repository is now published as `ndnd`; that is
-the "ndn-go" implementation used here.
+the "ndn-go" implementation used here.  The Clojure implementation depends on
+`github.com/dku/icn-clj` (pinned in `clj/deps.edn`), using its `icn-clj.tlv`
+namespace only; FLIC keeps its own typed name components, so no changes to
+icn-clj are required.
 
 ## Status
 
@@ -36,6 +42,9 @@ Implemented and tested:
   `SecurityCtx`/`AuthTag`, in-place `EncryptedNode` layout.
 * NDN integration: C++ `FaceFetcher`, Go `EngineFetcher` and `Serve`,
   producer registration, real Interests by hash name.
+* Clojure: `flic.builder`/`flic.consumer`/`flic.codec`/`flic.crypto` as pure
+  functions over plain data (immutable state threaded through recursion, a
+  fetch function injected at the edge), REPL-friendly, AES-GCM via the JCE.
 * Command-line tools for local stores, encryption, serving, and retrieval
   over a forwarder.
 
@@ -64,6 +73,11 @@ icn-flic/
     codec.go, builder.go, consumer.go, crypto.go, ndn.go, store.go
     cmd/                  flic-put, flic-get, flic-serve, flic-dump
     flic_test.go
+  clj/                    Clojure module on icn-clj
+    src/flic/             tlv, name, data, codec, builder, consumer,
+                          crypto, store, cli
+    test/                 unit tests (clojure -M:test)
+    deps.edn
   interop/
     run.sh                local + AEAD + live-forwarder test suite
     ndnd-flic.yml         dedicated ndnd configuration (TCP 7373)
@@ -74,12 +88,15 @@ icn-flic/
 
 Requirements: C++17 compiler, CMake ≥ 3.20, ndn-cxx 0.9 (development files),
 OpenSSL, Go ≥ 1.24, and optionally NDNd v1.5.3 for the network tools.
+For the Clojure implementation: a JDK and the Clojure CLI on `PATH` (set
+`JAVA_HOME` if `java` is not on `PATH`; `make clj-test` falls back to
+`/opt/homebrew/opt/openjdk` on macOS).
 
 ```sh
 make            # builds C++ (build/cpp) and Go (build/bin)
-make test       # CTest + go test
+make test       # CTest + go test + clojure tests (when the CLI is present)
 make matrix     # parameter matrix + encryption + tamper rejection
-make interop    # the full cross-language test suite
+make interop    # the full cross-language test suite (all three implementations)
 ```
 
 On macOS, `ndn-cxx` is often a single-architecture build.  `CMakeLists.txt`
@@ -107,6 +124,19 @@ build/bin/flic-put -chunk 4096 -data-prefix /test/data \
   -manifest-prefix /test/mfst input.bin store-go
 build/bin/flic-get store-go output.bin
 ```
+
+And with the Clojure tools:
+
+```sh
+(cd clj && clojure -M:flic-put --chunk 4096 --data-prefix /test/data \
+  --manifest-prefix /test/mfst ../input.bin ../store-clj)
+(cd clj && clojure -M:flic-get ../store-clj ../output.bin)
+(cd clj && clojure -M:flic-dump ../store-clj/root.data)
+```
+
+With identical options, the three implementations write byte-identical
+stores; `make interop` checks this and the cross-language fetch/decrypt
+paths.
 
 `flic-put` writes `root.data`, `objects/<sha256>.data`, and `store.json`.
 The object files are keyed by the NDN implicit digest, so a store is also a
@@ -208,12 +238,18 @@ leaf and 8 manifest pointers per interior node:
 == local store interop ==
 PASS: stores are byte-identical
 PASS: cross-language fetch (both directions)
+PASS: Clojure store byte-identical with C++/Go
+PASS: Clojure cross-language fetch (both directions)
 == build option variants ==
 PASS: no sizes/digests
 PASS: prefix naming
 PASS: empty input
+PASS: Clojure no sizes/digests
+PASS: Clojure prefix naming
+PASS: Clojure empty input
 == AEAD manifest encryption interop ==
 PASS: AEAD cross-language decrypt (both directions)
+PASS: Clojure AEAD cross-decrypt (both directions)
 == NDN network interop (ndnd forwarder on 7373) ==
 PASS: Go consumer over NDN
 PASS: ndn-cxx consumer over NDN
@@ -253,15 +289,22 @@ fails authentication.
   the draft only registers CCNx type values and NDN TLV type 0 is not
   encodable.
 * Manifest segment IDs, tree shape, and signing choices are deterministic, so
-  C++ and Go produce the same bytes when given the same inputs and options.
+  C++, Go, and Clojure produce the same bytes when given the same inputs and
+  options.
 * The C++ side links against the installed ndn-cxx 0.9.0; the library lives
   outside the ndn-cxx tree but uses only public APIs, so it can be moved into
   `ndn-cxx/src/flic` later without changes.
 * The Go side uses `ndnd`'s public `std/ndn`, `std/engine`, and
   `std/security/signer` packages; no forked dependencies.
+* The Clojure side is written as pure functions over plain data: the codec,
+  builder, and consumer have no side effects, and the consumer injects its
+  fetch function, so it runs against a store, a face, or a mock at the REPL.
+  It uses only `icn-clj.tlv` from icn-clj; FLIC's typed name components
+  (segment `0x32`, implicit digest `0x01`) live in `flic.name`.
 
 ## License
 
 Original code in this repository is MIT-licensed; see `LICENSE`.  The C++ side
-links dynamically against LGPL-3.0 `ndn-cxx`, and the Go side imports
-MIT-licensed `ndnd`.  See `THIRD-PARTY.md` for details.
+links dynamically against LGPL-3.0 `ndn-cxx`, the Go side imports MIT-licensed
+`ndnd`, and the Clojure side depends on MIT-licensed `icn-clj`.
+See `THIRD-PARTY.md` for details.

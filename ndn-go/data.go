@@ -21,8 +21,9 @@ func MakeData(name enc.Name, content []byte, contentType ndn.ContentType, sig nd
 	if sig == nil {
 		sig = signer.NewSha256Signer()
 	}
-	// ContentType Blob is the NDN default; ndn-cxx omits the MetaInfo field in
-	// that case, so omit it here as well to keep the encoding byte-identical.
+	// ContentType Blob is the NDN default; both ndn-cxx and NDNd emit an empty
+	// MetaInfo TLV in that case (no ContentType element), so mirror that here
+	// to keep the encoding byte-identical.
 	var ct optional.Optional[ndn.ContentType]
 	if contentType == ndn.ContentTypeBlob {
 		ct = optional.None[ndn.ContentType]()

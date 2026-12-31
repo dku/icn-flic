@@ -1,0 +1,10 @@
+{:paths ["src"]
+ :deps {org.clojure/clojure {:mvn/version "1.12.4"}
+        io.github.dku/icn-clj {:git/url "https://github.com/dku/icn-clj.git"
+                               :git/sha "105f721661be1e9c28d50cb332c27018916a4b7e"}}
+ :aliases
+ {:test {:extra-paths ["test"]
+         :main-opts ["-m" "flic.test-runner"]}
+  :flic-put {:main-opts ["-m" "flic.cli" "put"]}
+  :flic-get {:main-opts ["-m" "flic.cli" "get"]}
+  :flic-dump {:main-opts ["-m" "flic.cli" "dump"]}}}

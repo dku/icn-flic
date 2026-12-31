@@ -1,5 +1,5 @@
 #!/bin/bash
-# End-to-end FLIC interoperability test: ndn-cxx <-> ndnd (Go).
+# End-to-end FLIC interoperability test: ndn-cxx (C++) <-> ndnd (Go) <-> icn-clj (Clojure).
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -18,6 +18,21 @@ fi
 NDND_CONFIG="$ROOT/interop/ndnd-flic.yml"
 SOCKET="/tmp/flic-ndnd.sock"
 PORT=7373
+
+CLJ_DIR="$ROOT/clj"
+if ! command -v java >/dev/null 2>&1 && [[ -x /opt/homebrew/opt/openjdk/bin/java ]]; then
+  export JAVA_HOME=/opt/homebrew/opt/openjdk
+  export PATH="$JAVA_HOME/bin:$PATH"
+fi
+if command -v clojure >/dev/null 2>&1; then
+  HAVE_CLJ=1
+  clj-put() { (cd "$CLJ_DIR" && clojure -M:flic-put "$@"); }
+  clj-get() { (cd "$CLJ_DIR" && clojure -M:flic-get "$@"); }
+else
+  HAVE_CLJ=0
+  clj-put() { echo "clojure not found" >&2; exit 1; }
+  clj-get() { echo "clojure not found" >&2; exit 1; }
+fi
 
 mkdir -p "$WORK"
 cd "$WORK"
@@ -51,6 +66,23 @@ cmp input.bin out_cpp_from_go.bin
 cmp input.bin out_go_from_cpp.bin
 echo "PASS: cross-language fetch (both directions)"
 
+if [[ $HAVE_CLJ = 1 ]]; then
+  rm -rf store_clj
+  clj-put "${COMMON_PUT[@]}" "$WORK/input.bin" "$WORK/store_clj" >/dev/null
+  diff -r store_cpp store_clj
+  echo "PASS: Clojure store byte-identical with C++/Go"
+
+  clj-get "$WORK/store_cpp" "$WORK/out_clj_from_cpp.bin" >/dev/null
+  "$CPP/flic-get" store_clj out_cpp_from_clj.bin >/dev/null
+  "$BIN/flic-get" store_clj out_go_from_clj.bin >/dev/null
+  cmp input.bin out_clj_from_cpp.bin
+  cmp input.bin out_cpp_from_clj.bin
+  cmp input.bin out_go_from_clj.bin
+  echo "PASS: Clojure cross-language fetch (both directions)"
+else
+  echo "SKIP: clojure CLI not found"
+fi
+
 echo "== build option variants =="
 rm -rf ns_cpp ns_go
 "$CPP/flic-put" --chunk 4096 --data-ptrs 16 --manifest-ptrs 4 \
@@ -83,6 +115,24 @@ diff -r em_cpp em_go
 cmp empty.bin em_out.bin
 echo "PASS: empty input"
 
+if [[ $HAVE_CLJ = 1 ]]; then
+  rm -rf ns_clj pf_clj em_clj
+  clj-put --chunk 4096 --data-ptrs 16 --manifest-ptrs 4 \
+    --data-prefix /t/d --manifest-prefix /t/m --no-sizes --no-digests \
+    "$WORK/input.bin" "$WORK/ns_clj" >/dev/null
+  diff -r ns_cpp ns_clj
+  echo "PASS: Clojure no sizes/digests"
+
+  clj-put --naming prefix --chunk 4096 --data-ptrs 16 --manifest-ptrs 4 \
+    --data-prefix /t/pd --manifest-prefix /t/pm "$WORK/input.bin" "$WORK/pf_clj" >/dev/null
+  diff -r pf_cpp pf_clj
+  echo "PASS: Clojure prefix naming"
+
+  clj-put --data-prefix /e/d --manifest-prefix /e/m "$WORK/empty.bin" "$WORK/em_clj" >/dev/null
+  diff -r em_cpp em_clj
+  echo "PASS: Clojure empty input"
+fi
+
 echo "== AEAD manifest encryption interop =="
 KEY=000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f
 rm -rf store_enc_cpp store_enc_go
@@ -93,6 +143,18 @@ rm -rf store_enc_cpp store_enc_go
 cmp input.bin out_go_from_enc_cpp.bin
 cmp input.bin out_cpp_from_enc_go.bin
 echo "PASS: AEAD cross-language decrypt (both directions)"
+
+if [[ $HAVE_CLJ = 1 ]]; then
+  rm -rf store_enc_clj
+  clj-put "${COMMON_PUT[@]}" --key "$KEY" --key-num 7 "$WORK/input.bin" "$WORK/store_enc_clj" >/dev/null
+  "$BIN/flic-get" -key "$KEY" store_enc_clj out_go_from_enc_clj.bin >/dev/null
+  "$CPP/flic-get" --key "$KEY" --key-num 7 store_enc_clj out_cpp_from_enc_clj.bin >/dev/null
+  clj-get --key "$KEY" --key-num 7 "$WORK/store_enc_cpp" "$WORK/out_clj_from_enc_cpp.bin" >/dev/null
+  cmp input.bin out_go_from_enc_clj.bin
+  cmp input.bin out_cpp_from_enc_clj.bin
+  cmp input.bin out_clj_from_enc_cpp.bin
+  echo "PASS: Clojure AEAD cross-decrypt (both directions)"
+fi
 
 if lsof -nP -iTCP:$PORT -sTCP:LISTEN >/dev/null 2>&1; then
   echo "SKIP: port $PORT is already in use; stopping here"
