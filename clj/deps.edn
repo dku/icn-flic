@@ -7,4 +7,5 @@
          :main-opts ["-m" "flic.test-runner"]}
   :flic-put {:main-opts ["-m" "flic.cli" "put"]}
   :flic-get {:main-opts ["-m" "flic.cli" "get"]}
+  :flic-serve {:main-opts ["-m" "flic.cli" "serve"]}
   :flic-dump {:main-opts ["-m" "flic.cli" "dump"]}}}

@@ -91,7 +91,9 @@
         store (reduce add-object {} (for [^File f (.listFiles objects-dir)
                                           :when (.isFile f)
                                           :when (.endsWith (.getName f) ".data")]
-                                      (Files/readAllBytes (.toPath f))))]
+                                      (Files/readAllBytes (.toPath f))))
+        root-data (data/parse-data root)
+        store (assoc store (tlv/bytes->hex (name/encode (:name root-data))) root)]
     {:root root
      :store store}))
 

@@ -44,7 +44,9 @@ Implemented and tested:
   producer registration, real Interests by hash name.
 * Clojure: `flic.builder`/`flic.consumer`/`flic.codec`/`flic.crypto` as pure
   functions over plain data (immutable state threaded through recursion, a
-  fetch function injected at the edge), REPL-friendly, AES-GCM via the JCE.
+  fetch function injected at the edge), REPL-friendly, AES-GCM via the JCE,
+  and `flic.net` for NFD-style RIB registration, serving, and face-backed
+  fetching over icn-clj stream faces.
 * Command-line tools for local stores, encryption, serving, and retrieval
   over a forwarder.
 
@@ -75,7 +77,7 @@ icn-flic/
     flic_test.go
   clj/                    Clojure module on icn-clj
     src/flic/             tlv, name, data, codec, builder, consumer,
-                          crypto, store, cli
+                          crypto, net, store, cli
     test/                 unit tests (clojure -M:test)
     deps.edn
   interop/
@@ -169,6 +171,13 @@ Serve a store (Go producer):
 build/bin/flic-serve -face unix:///tmp/flic-ndnd.sock store
 ```
 
+Or with the Clojure producer, which registers its routes with the forwarder
+over NFD's RIB protocol and answers Interests from the store:
+
+```sh
+(cd clj && clojure -M:flic-serve --face tcp://127.0.0.1:7373 ../store)
+```
+
 Fetch the root by name; all other objects are requested by hash:
 
 ```sh
@@ -177,6 +186,10 @@ build/bin/flic-get -ndn /test/mfst/seg=9 -face unix:///tmp/flic-ndnd.sock ignore
 
 # ndn-cxx consumer
 build/cpp/bin/flic-get --ndn /test/mfst/seg=9 --face-port 7373 --ignore-hints out.bin
+
+# Clojure consumer
+(cd clj && clojure -M:flic-get --ndn /test/mfst/seg=9 \
+  --face tcp://127.0.0.1:7373 ../out.bin)
 ```
 
 `--ignore-hints` is only needed when the collection's locators (for example
@@ -253,6 +266,10 @@ PASS: Clojure AEAD cross-decrypt (both directions)
 == NDN network interop (ndnd forwarder on 7373) ==
 PASS: Go consumer over NDN
 PASS: ndn-cxx consumer over NDN
+PASS: Clojure consumer over NDN (Go producer)
+PASS: Clojure consumer over NDN (Clojure producer)
+PASS: ndn-cxx consumer from Clojure producer
+PASS: Go consumer from Clojure producer
 ALL TESTS PASSED
 ```
 
@@ -301,8 +318,13 @@ fails authentication.
   fetch function, so it runs against a store, a face, or a mock at the REPL.
   It uses only `icn-clj.tlv` from icn-clj; FLIC's typed name components
   (segment `0x32`, implicit digest `0x01`) live in `flic.name`.  Network
-  serving/fetch over icn-clj faces is not wired up yet; the interop suite
-  exercises the Clojure side against stores.
+  serving uses `flic.net`: an NFD-style RIB registration
+  (`/localhost/nfd/rib/register` with a ControlParameters component) and a
+  serving loop over an icn-clj TCP or Unix stream face.  Two forwarder
+  behaviors are handled explicitly: ndnd caches mgmt responses, so every
+  registration carries a randomized ExpirationPeriod to keep the control
+  Interest unique, and ndnd's mgmt parser reads the ControlParameters Name
+  as raw components (no nested Name TLV).
 
 ## License
 

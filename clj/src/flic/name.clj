@@ -4,6 +4,7 @@
   generic string model of icn-clj.name cannot express, so FLIC keeps its own
   representation while reusing icn-clj.tlv for the byte work."
   (:require [icn-clj.tlv :as tlv]
+            [clojure.string :as str]
             [flic.tlv :as ft]))
 
 (def generic 0x08)
@@ -27,18 +28,36 @@
 (defn digest-comp "An implicit digest component." [^bytes digest]
   [implicit-digest-type digest])
 
+(defn from-ndn-uri
+  "Parse a URI as rendered by ndn-cxx/NDNd, supporting seg=N and
+  sha256digest=HEX components."
+  [uri]
+  (if (or (nil? uri) (= "" (str uri)) (= "/" (str uri)))
+    []
+    (mapv (fn [c]
+            (cond
+              (str/starts-with? c "seg=") (seg (Long/parseLong (subs c 4)))
+              (str/starts-with? c "sha256digest=") (digest-comp (tlv/hex->bytes (subs c 13)))
+              :else (gen c)))
+          (->> (clojure.string/split (str uri) #"/")
+               (remove empty?)))))
+
 (defn append
   "Append components to a name."
   [components & more]
   (into (vec components) more))
 
+(defn components-bytes
+  "The concatenated component TLVs of a name, without the Name TLV wrapper."
+  ^bytes [components]
+  (apply tlv/cat-bytes
+         (map (fn [[type ^bytes value]] (tlv/tlv type value))
+              components)))
+
 (defn encode
   "Encode a Name TLV from [type value] components."
   ^bytes [components]
-  (tlv/tlv ft/name-tlv
-           (apply tlv/cat-bytes
-                  (map (fn [[type ^bytes value]] (tlv/tlv type value))
-                       components))))
+  (tlv/tlv ft/name-tlv (components-bytes components)))
 
 (defn parse
   "Parse a Name TLV value into a vector of [type value] components."

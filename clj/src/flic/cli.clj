@@ -1,8 +1,11 @@
 (ns flic.cli
-  "Command-line tools: flic-put, flic-get, flic-dump."
+  "Command-line tools: flic-put, flic-get, flic-serve, flic-dump."
   (:require [clojure.java.io :as io]
             [clojure.string :as str]
             [icn-clj.tlv :as tlv]
+            [icn-clj.lp :as lp]
+            [icn-clj.face.stream :as stream]
+            [icn-clj.consumer :as icn-consumer]
             [flic.tlv :as ft]
             [flic.name :as name]
             [flic.data :as data]
@@ -10,6 +13,7 @@
             [flic.crypto :as crypto]
             [flic.builder :as builder]
             [flic.consumer :as consumer]
+            [flic.net :as net]
             [flic.store :as store])
   (:import [java.io File]))
 
@@ -91,23 +95,58 @@
       (println "data=" (:data-count coll) "manifests=" (:manifest-count coll)
                "bytes=" (:data-size coll)))))
 
+(defn- open-face-uri
+  [uri]
+  (cond
+    (str/starts-with? uri "tcp://")
+    (let [[h p] (str/split (subs uri 6) #":")]
+      (stream/open-tcp h (Long/parseLong p)))
+    (str/starts-with? uri "unix://")
+    (stream/open-unix (subs uri 7))
+    :else (die (str "unknown face URI: " uri))))
+
+(defn- network-fetcher
+  "A FLIC consumer fetcher that expresses Interests over an icn-clj stream
+  face.  The forwarder replies with LP-wrapped Data; unwrap before handing
+  the bytes to the FLIC consumer."
+  [face]
+  (fn [name-comps]
+    (lp/unwrap (:data (icn-consumer/fetch! {:face face
+                                            :interest (net/encode-interest name-comps)
+                                            :retx 1
+                                            :timeout-ms 3000})))))
+
 (defn- cmd-get
   [args]
   (loop [args args
          opts {:verify-implicit-digest? true :verify-digests? true :verify-sizes? true}
          key nil
          key-num 1
+         ndn nil
+         face "tcp://127.0.0.1:7373"
          positional []]
     (if (empty? args)
-      (do
-        (when-not (= 2 (count positional))
-          (die "Usage: flic-get [options] <store-dir> <output>"))
-        (let [{:keys [root store]} (store/load-store (nth positional 0))
-              opts (if key (assoc opts :aead-keys {key-num (tlv/hex->bytes key)}) opts)
-              {:keys [content stats]} (consumer/fetch-collection root (store/store-fetcher store) opts)]
-          (write-bytes (nth positional 1) content)
-          (println "objects=" (:objects stats) "manifests=" (:manifests stats)
-                   "bytes=" (:bytes stats))))
+      (if ndn
+        (do
+          (when-not (= 1 (count positional))
+            (die "Usage: flic-get --ndn <root-uri> [options] <output>"))
+          (let [face (open-face-uri face)
+                fetcher (network-fetcher face)
+                root-wire (fetcher (name/from-ndn-uri ndn))
+                opts (if key (assoc opts :aead-keys {key-num (tlv/hex->bytes key)}) opts)
+                {:keys [content stats]} (consumer/fetch-collection root-wire fetcher opts)]
+            (write-bytes (nth positional 0) content)
+            (println "objects=" (:objects stats) "manifests=" (:manifests stats)
+                     "bytes=" (:bytes stats))))
+        (do
+          (when-not (= 2 (count positional))
+            (die "Usage: flic-get [options] <store-dir> <output>"))
+          (let [{:keys [root store]} (store/load-store (nth positional 0))
+                opts (if key (assoc opts :aead-keys {key-num (tlv/hex->bytes key)}) opts)
+                {:keys [content stats]} (consumer/fetch-collection root (store/store-fetcher store) opts)]
+            (write-bytes (nth positional 1) content)
+            (println "objects=" (:objects stats) "manifests=" (:manifests stats)
+                     "bytes=" (:bytes stats)))))
       (let [[flag & tail] args
             nextv (fn [] (when (empty? tail) (die (str "missing value for " flag)))
                          (do [(first tail) (rest tail)]))]
@@ -115,10 +154,48 @@
           "--no-verify" (recur tail (assoc opts :verify-implicit-digest? false
                                              :verify-digests? false
                                              :verify-sizes? false)
-                               key key-num positional)
-          "--key" (let [[v r] (nextv)] (recur r opts v key-num positional))
-          "--key-num" (let [[v r] (nextv)] (recur r opts key (Long/parseLong v) positional))
-          (recur tail opts key key-num (conj positional flag)))))))
+                               key key-num ndn face positional)
+          "--key" (let [[v r] (nextv)] (recur r opts v key-num ndn face positional))
+          "--key-num" (let [[v r] (nextv)] (recur r opts key (Long/parseLong v) ndn face positional))
+          "--ndn" (let [[v r] (nextv)] (recur r opts key key-num v face positional))
+          "--face" (let [[v r] (nextv)] (recur r opts key key-num ndn v positional))
+          (recur tail opts key key-num ndn face (conj positional flag)))))))
+
+(defn- cmd-serve
+  [args]
+  (loop [args args
+         face "tcp://127.0.0.1:7373"
+         prefixes []
+         positional []]
+    (if (empty? args)
+      (do
+        (when-not (= 1 (count positional))
+          (die "Usage: flic-serve [options] <store-dir>"))
+        (let [dir (nth positional 0)
+              {:keys [store]} (store/load-store dir)
+              face (open-face-uri face)
+              prefixes (if (seq prefixes)
+                         prefixes
+                         (let [json (slurp (io/file dir "store.json"))
+                               field (fn [f] (second (re-find (re-pattern (str "\"" f "\":\\s*\"([^\"]+)\"")) json)))]
+                           [(field "dataPrefix") (field "manifestPrefix")]))]
+          (doseq [p prefixes]
+            (let [status (net/register-route! face (name/from-uri p))]
+              (when-not (= status 200)
+                (die (str "route registration failed for " p " (status " status ")")))
+              (println (str "serving " p))
+              (flush)))
+          ;; icn-clj's fetch! leaves the socket SO timeout in place; reset it
+          ;; so the serving loop blocks indefinitely.
+          (stream/set-timeout! face 0)
+          (net/serve-forever! face store)))
+      (let [[flag & tail] args
+            nextv (fn [] (when (empty? tail) (die (str "missing value for " flag)))
+                         (do [(first tail) (rest tail)]))]
+        (case flag
+          "--face" (let [[v r] (nextv)] (recur r v prefixes positional))
+          "--prefix" (let [[v r] (nextv)] (recur r face (conj prefixes v) positional))
+          (recur tail face prefixes (conj positional flag)))))))
 
 (defn- schema-name
   [schema]
@@ -177,9 +254,10 @@
     (case (first args)
       "put" (cmd-put (rest args))
       "get" (cmd-get (rest args))
+      "serve" (cmd-serve (rest args))
       "dump" (cmd-dump (rest args))
       (do (binding [*out* *err*]
-            (println "Usage: clojure -M:flic-put|:flic-get|:flic-dump [options]"))
+            (println "Usage: clojure -M:flic-put|:flic-get|:flic-serve|:flic-dump [options]"))
           (System/exit 2)))
     (catch clojure.lang.ExceptionInfo e
       (die (str "flic: " (or (-> e ex-data :flic/error) (.getMessage e)))))

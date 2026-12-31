@@ -28,10 +28,12 @@ if command -v clojure >/dev/null 2>&1; then
   HAVE_CLJ=1
   clj-put() { (cd "$CLJ_DIR" && clojure -M:flic-put "$@"); }
   clj-get() { (cd "$CLJ_DIR" && clojure -M:flic-get "$@"); }
+  clj-serve() { (cd "$CLJ_DIR" && clojure -M:flic-serve "$@"); }
 else
   HAVE_CLJ=0
   clj-put() { echo "clojure not found" >&2; exit 1; }
   clj-get() { echo "clojure not found" >&2; exit 1; }
+  clj-serve() { echo "clojure not found" >&2; exit 1; }
 fi
 
 mkdir -p "$WORK"
@@ -170,6 +172,7 @@ fi
 
 cleanup() {
   [[ -n "${SERVE_PID:-}" ]] && kill "$SERVE_PID" 2>/dev/null || true
+  [[ -n "${CLJ_SERVE_PID:-}" ]] && kill "$CLJ_SERVE_PID" 2>/dev/null || true
   [[ -n "${NDND_PID:-}" ]] && kill "$NDND_PID" 2>/dev/null || true
   rm -f "$SOCKET"
 }
@@ -205,5 +208,39 @@ echo "PASS: Go consumer over NDN"
 "$CPP/flic-get" --ndn "$ROOT_NAME" --face-port "$PORT" --ignore-hints out_net_cpp.bin >/dev/null
 cmp input.bin out_net_cpp.bin
 echo "PASS: ndn-cxx consumer over NDN"
+
+if [[ $HAVE_CLJ = 1 ]]; then
+  clj-get --ndn "$ROOT_NAME" --face "tcp://127.0.0.1:$PORT" \
+    "$WORK/out_net_clj_from_go.bin" >/dev/null
+  cmp input.bin out_net_clj_from_go.bin
+  echo "PASS: Clojure consumer over NDN (Go producer)"
+
+  rm -rf store_clj_net
+  clj-put --chunk 4096 --data-ptrs 32 --manifest-ptrs 8 \
+    --data-prefix /clj/data --manifest-prefix /clj/mfst \
+    "$WORK/input.bin" "$WORK/store_clj_net" >/dev/null
+  clj-serve --face "tcp://127.0.0.1:$PORT" "$WORK/store_clj_net" > serve_clj.log 2>&1 &
+  CLJ_SERVE_PID=$!
+  for _ in $(seq 1 50); do
+    if grep -q "serving /clj/mfst" serve_clj.log 2>/dev/null; then break; fi
+    sleep 0.2
+  done
+  grep -q "serving /clj/mfst" serve_clj.log
+
+  clj-get --ndn /clj/mfst/seg=9 --face "tcp://127.0.0.1:$PORT" \
+    "$WORK/out_net_clj.bin" >/dev/null
+  cmp input.bin out_net_clj.bin
+  echo "PASS: Clojure consumer over NDN (Clojure producer)"
+
+  "$CPP/flic-get" --ndn /clj/mfst/seg=9 --face-port "$PORT" --ignore-hints \
+    out_net_cpp_from_clj.bin >/dev/null
+  cmp input.bin out_net_cpp_from_clj.bin
+  echo "PASS: ndn-cxx consumer from Clojure producer"
+
+  "$BIN/flic-get" -ndn /clj/mfst/seg=9 -face "unix://$SOCKET" ignored \
+    out_net_go_from_clj.bin >/dev/null
+  cmp input.bin out_net_go_from_clj.bin
+  echo "PASS: Go consumer from Clojure producer"
+fi
 
 echo "ALL TESTS PASSED"

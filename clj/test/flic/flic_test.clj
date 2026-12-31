@@ -3,12 +3,14 @@
   (:require [clojure.test :refer [deftest is testing]]
             [clojure.string :as str]
             [icn-clj.tlv :as tlv]
+            [icn-clj.lp :as lp]
             [flic.name :as name]
             [flic.data :as data]
             [flic.codec :as codec]
             [flic.crypto :as crypto]
             [flic.builder :as builder]
             [flic.consumer :as consumer]
+            [flic.net :as net]
             [flic.store :as store])
   (:import [java.util Arrays]))
 
@@ -159,3 +161,25 @@
               :data-prefix (name/from-uri "/x/d") :manifest-prefix (name/from-uri "/x/m")}]
     (is (thrown-with-msg? clojure.lang.ExceptionInfo #"at least 2"
                           (builder/build-collection input opts)))))
+
+(deftest network-packets
+  (testing "Interest encode/parse round trip with typed components"
+    (let [comps (name/from-ndn-uri "/test/mfst/seg=9")
+          interest (net/encode-interest comps)]
+      (is (= (comps-hex comps) (comps-hex (net/parse-interest-name interest))))))
+  (testing "store lookup answers bare and LP-wrapped Interests"
+    (let [input (test-data 1000 5)
+          opts {:chunk-size 250 :data-ptrs-per-manifest 2 :manifest-ptrs-per-manifest 2
+                :data-prefix (name/from-uri "/n/d") :manifest-prefix (name/from-uri "/n/m")}
+          coll (builder/build-collection input opts)
+          store (collection-store coll)
+          root-data (data/parse-data (:root coll))
+          store (assoc store (tlv/bytes->hex (name/encode (:name root-data))) (:root coll))
+          root-name (name/from-ndn-uri (name/to-uri (:root-name coll)))
+          interest (net/encode-interest root-name)
+          bare-reply (net/handle-packet store interest)
+          lp-reply (net/handle-packet store (lp/wrap interest (byte-array 6)))]
+      (is (some? bare-reply))
+      (is (some? lp-reply))
+      (is (nil? (net/handle-packet store (net/encode-interest
+                                          (name/append root-name (name/gen "nope")))))))))
